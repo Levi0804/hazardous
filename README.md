@@ -1,1 +1,6 @@
-This implementation currently uses `Ordering::Seqcst` across all atomic operations. A todo is to improve the implementation more and also relax the orderings where possible.
+This implementation currently uses `Ordering::Seqcst` across all atomic operations. 
+
+TODOs: 
+* Relax the orderings (wherever possible).
+* Use loom to check the correctness of the orderings.
+* improve the implementation more.
