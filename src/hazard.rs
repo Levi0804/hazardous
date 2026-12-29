@@ -1,6 +1,6 @@
 use core::ptr::{self, NonNull};
 #[cfg(not(feature = "check-loom"))]
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::collections::HashSet;
 use std::fmt;
 
@@ -26,7 +26,6 @@ impl Shield {
         unsafe { self.slot.as_ref() }
             .hazard
             .store(pointer.cast(), Ordering::SeqCst);
-        fence(Ordering::SeqCst);
     }
 
     /// Clear the hazard slot.
@@ -81,7 +80,6 @@ impl Drop for Shield {
         let slot = unsafe { self.slot.as_ref() };
         slot.hazard.store(std::ptr::null_mut(), Ordering::SeqCst);
         slot.active.store(false, Ordering::SeqCst);
-        fence(Ordering::SeqCst);
     }
 }
 
@@ -144,32 +142,17 @@ impl HazardBag {
     // SAFETY: safety for all of the unsafe operations performed in this function
     // relies on the fact that hazard slots are only freed at the end of the program.
     fn acquire_slot(&self) -> &HazardSlot {
+        if let Some(slot) = self.try_acquire_inactive() {
+            return slot;
+        }
+
         let mut head = self.head.load(Ordering::SeqCst);
-        let mut node = head.cast_const();
         let slot = Box::into_raw(Box::new(HazardSlot::new()));
+        unsafe { &*slot }.active.store(true, Ordering::SeqCst);
         loop {
-            while !node.is_null() {
-                unsafe {
-                    if !(*node).active.load(Ordering::SeqCst) {
-                        // Found an inactive slot, recycle it?, activate it and return it.
-                        if (*node)
-                            .active
-                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                            .is_ok()
-                        {
-                            // In the presence of `Shield`, no other thread can reach here. (in consideration of
-                            // Shield's drop impl)
-                            // (*node).hazard.store(std::ptr::null_mut(), Ordering::SeqCst);
-                            // drop the allocated slot, as we don't need it anymore.
-                            drop(Box::from_raw(slot));
-                            return &*node;
-                        }
-                    }
-                    node = (*node).next;
-                }
-            }
             // Couldn't find an inactive slot, allocate a new one.
             unsafe { (*slot).next = head.cast_const() }
+
             match self
                 .head
                 .compare_exchange(head, slot, Ordering::SeqCst, Ordering::SeqCst)
@@ -177,8 +160,8 @@ impl HazardBag {
                 Ok(_) => {
                     return unsafe { &*slot };
                 }
-                Err(h) => {
-                    head = h;
+                Err(actual_head) => {
+                    head = actual_head;
                 }
             }
         }
@@ -187,18 +170,19 @@ impl HazardBag {
     /// Find an inactive slot and activate it.
     // SAFETY: safety for all of the unsafe operations performed in this function
     // relies on the fact that hazard slots are only freed when the program ends.
-    #[allow(unused)]
     fn try_acquire_inactive(&self) -> Option<&HazardSlot> {
         let mut head = self.head.load(Ordering::SeqCst);
         while !head.is_null() {
-            unsafe {
-                if !(*head).active.load(Ordering::SeqCst) {
-                    // found an inactive slot, activate it and return it.
-                    (*head).active.store(true, Ordering::SeqCst);
-                    return Some(&*head);
-                }
-                head = (*head).next.cast_mut();
+            let slot = unsafe { &*head };
+            if slot
+                .active
+                .compare_exchange_weak(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return Some(slot);
             }
+            // `*const T` is just a lint but, is this really okay?
+            head = slot.next.cast_mut();
         }
         None
     }
@@ -209,8 +193,12 @@ impl HazardBag {
         let mut head = self.head.load(Ordering::SeqCst).cast_const();
         while !head.is_null() {
             // SAFETY: hazard slots are only freed when the program ends.
-            set.insert(unsafe { (*head).hazard.load(Ordering::SeqCst) });
-            head = unsafe { (*head).next };
+            let slot = unsafe { &*head };
+            let hazard = slot.hazard.load(Ordering::SeqCst);
+            if !hazard.is_null() {
+                set.insert(hazard);
+            }
+            head = slot.next;
         }
         set
     }
@@ -225,10 +213,10 @@ impl Default for HazardBag {
 impl Drop for HazardBag {
     /// Frees all slots.
     fn drop(&mut self) {
-        let mut node = self.head.load(Ordering::Acquire);
+        let mut node = self.head.load(Ordering::SeqCst);
         while !node.is_null() {
-            node = unsafe { (*node).next }.cast_mut();
-            drop(unsafe { Box::from_raw(node) });
+            let inner = unsafe { Box::from_raw(node) };
+            node = inner.next.cast_mut();
         }
     }
 }

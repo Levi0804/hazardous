@@ -1,4 +1,4 @@
-// TODO: more tests and testing with loom
+// TODO: Relaxed memory accesses and loom.
 
 use core::cell::RefCell;
 #[cfg(not(feature = "check-loom"))]
@@ -7,9 +7,9 @@ use std::thread_local;
 #[cfg(feature = "check-loom")]
 use loom::thread_local;
 
+mod examples;
 mod hazard;
 mod retire;
-mod example;
 
 pub use hazard::{HazardBag, Shield};
 pub use retire::RetiredSet;

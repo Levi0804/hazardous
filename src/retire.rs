@@ -44,7 +44,7 @@ impl<'s> RetiredSet<'s> {
 
         self.inner.push((pointer.cast(), free::<T>));
 
-        if Self::THRESHOLD == self.inner.len() {
+        if self.inner.len() >= Self::THRESHOLD {
             self.collect();
         }
     }
@@ -53,16 +53,15 @@ impl<'s> RetiredSet<'s> {
     /// threads.
     pub fn collect(&mut self) {
         let all_hazards = self.hazards.all_hazards();
-        let retired_list = std::mem::take(&mut self.inner);
-        for retired in retired_list {
-            if all_hazards.contains(&retired.0) {
-                // TODO: Write SAFETY for this.
-                unsafe { retired.1(retired.0) };
+
+        self.inner.retain(|&(ptr, free)| {
+            if all_hazards.contains(&ptr) {
+                true
             } else {
-                // push the retired pointer back, cannot deallocate now.
-                self.inner.push(retired);
+                unsafe { free(ptr) };
+                false
             }
-        }
+        });
     }
 }
 
