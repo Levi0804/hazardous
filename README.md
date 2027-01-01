@@ -1,5 +1,5 @@
 # Hazard pointers
-In lock-free programming, deciding when to actually free the underlying memory is challenging. When a thread frees an object, other threads may still have a pointer that pooints to the same underlying object, making it unsafe to free immediately.
+In lock-free programming, deciding when to actually free the underlying memory is challenging. When a thread frees an object, other threads may still have a pointer that points to the same underlying object, making it unsafe to free immediately.
 
 There are several safe memory reclamation schemes like epoch based reclamation (as used by crossbeam-epoch), reference counting and hazard pointers.
 
